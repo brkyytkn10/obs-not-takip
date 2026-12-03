@@ -497,22 +497,99 @@ def fill_surveys(page):
     raise SurveyFillError("çok fazla anket sayfası")
 
 
-def open_notes(page):
-    """Menüdeki 'Not Listesi' linkinin (oturuma özel gkm token'lı) adresini alıp IFRAME1'e yükler.
-    Not sayfasının frame'ini döndürür."""
+PAGE_DIAG_JS = """() => {
+  const vis = e => e.offsetParent !== null;
+  const txt = (e, n) => (e.innerText || e.value || e.title || '').replace(/\\s+/g, ' ').trim().slice(0, n);
+  const pick = (sel, n, max) => [...new Set([...document.querySelectorAll(sel)].filter(vis)
+      .map(e => txt(e, n)).filter(Boolean))].slice(0, max);
+  return {
+    path: location.pathname,
+    title: document.title.slice(0, 80),
+    headings: pick('h1,h2,h3,h4,h5,legend,.modal-title,.card-title,.panel-heading,.page-title', 70, 10),
+    labels: pick('label', 40, 15),
+    buttons: pick('button,input[type=submit],input[type=button]', 40, 15),
+    inputs: [...document.querySelectorAll('input,select,textarea')].filter(vis)
+      .filter(e => !['hidden','submit','button'].includes(e.type)).slice(0, 15).map(e => e.id || e.name || e.type),
+  };
+}"""
+# Not: yalnızca başlık/etiket/buton yazıları ve alan id'leri; alan değerleri ASLA okunmaz (repo public, log herkese açık).
+CONTACT_RE = r"iletişim|telefon|e-?posta|cep|adres bilgi"
+SKIP_RE = r"^(daha sonra.*|sonra hatırlat.*|şimdi değil|atla|geç|kapat|×|x)$"
+
+
+class ContactUpdateRequired(Exception):
+    """OBS, devam etmeden önce iletişim bilgilerinin güncellenmesini istiyor."""
+
+
+def page_diag(page):
+    """Ana sayfa ve iframe'lerin yapısını (değer içermeden) log'a yazar, birleşik metni döndürür."""
+    alltext = []
+    for f in page.frames:
+        if f.url in ("", "about:blank"):
+            continue
+        try:
+            d = f.evaluate(PAGE_DIAG_JS)
+        except Exception as e:
+            log(f"SAYFA_YAPISI okunamadı: {type(e).__name__}")
+            continue
+        d["frame"] = f.name or "(ana)"
+        log("SAYFA_YAPISI " + json.dumps(d, ensure_ascii=False))
+        alltext += [d["title"], *d["headings"], *d["labels"], *d["buttons"]]
+    return " | ".join(alltext)
+
+
+def try_skip(page):
+    """'Daha sonra' / 'Kapat' gibi bir buton varsa tıklar (ana sayfa + iframe'ler)."""
+    for f in page.frames:
+        try:
+            r = f.evaluate(CLICKABLE_JS, [SKIP_RE, SURVEY_AVOID_RE])
+            if r["found"]:
+                log(f"Ara ekran geçiliyor: '{r['text']}' butonuna basılıyor.")
+                f.locator("[data-obsbot-b]").first.click(timeout=5000)
+                settle(page)
+                page.wait_for_timeout(1500)
+                return True
+        except Exception as e:
+            log(f"Geçme denemesi hatası: {type(e).__name__}")
+    return False
+
+
+def _load_notes(page):
     href = page.evaluate(NOTES_HREF_JS, NOTES_MENU_TEXT)
     if not href:
-        raise RuntimeError("Menüde 'Not Listesi' linki bulunamadı")
+        return None
     before = notes_frame(page).url if notes_frame(page) else ""
     page.evaluate("u => { document.getElementById('IFRAME1').src = u; }", href)
-    deadline = time.time() + 40
-    fr = None
+    deadline = time.time() + 30
     while time.time() < deadline:
         fr = notes_frame(page)
         if fr and fr.url != before and "start.aspx" not in fr.url and fr.url != "about:blank":
-            break
+            return fr
         page.wait_for_timeout(500)
-    else:
+    return None
+
+
+def open_notes(page):
+    """Menüdeki 'Not Listesi' linkinin (oturuma özel gkm token'lı) adresini alıp IFRAME1'e yükler.
+    Arada OBS'nin zorunlu ekranı (ör. iletişim bilgisi güncelleme) çıkarsa geçmeyi dener.
+    Not sayfasının frame'ini döndürür."""
+    fr = None
+    for attempt in range(3):
+        try:
+            fr = _load_notes(page)
+        except Exception as e:
+            log(f"Not sayfası yükleme hatası: {type(e).__name__}: {str(e).splitlines()[0][:150]}")
+            fr = None
+        if fr:
+            break
+        log(f"Not sayfası açılamadı (deneme {attempt + 1}); sayfa yapısı:")
+        text = page_diag(page)
+        if attempt < 2 and try_skip(page):
+            continue
+        if re.search(CONTACT_RE, text, re.I):
+            raise ContactUpdateRequired(text[:200])
+        if attempt < 2:
+            continue
         raise RuntimeError("Not sayfası iframe'e yüklenmedi")
     try:
         fr.wait_for_load_state("networkidle", timeout=20_000)
@@ -680,9 +757,23 @@ def handle_survey_required():
     save_json(STATUS_FILE, st)
 
 
+def handle_contact_required():
+    """Zorunlu iletişim bilgisi ekranı: arıza sayılmaz, kullanıcıya bir kez haber ver."""
+    st = load_json(STATUS_FILE, {})
+    st["fails"], st["alerted"] = 0, False
+    if not st.get("contact_alerted"):
+        if telegram("📇 OBS, girişten sonra iletişim bilgilerini (telefon/e-posta) güncellemeni "
+                    "istiyor ve bu ekran geçilmeden notlar açılmıyor.\n\n"
+                    "OBS'ye girip bilgilerini onaylaman/güncellemen yeterli; takip kendiliğinden devam edecek."):
+            st["contact_alerted"] = True
+    save_json(STATUS_FILE, st)
+
+
 def record_success():
     st = load_json(STATUS_FILE, {})
-    if st.get("survey_alerted"):
+    if st.get("contact_alerted"):
+        telegram("✅ İletişim bilgisi ekranı geçildi, not takibi yeniden çalışıyor.")
+    elif st.get("survey_alerted"):
         telegram("✅ Anketler tamamlanmış, not takibi yeniden çalışıyor.")
     elif st.get("alerted"):
         telegram("✅ OBS botu tekrar çalışıyor.")
@@ -808,6 +899,10 @@ def mode_run():
         except SurveyRequired as e:
             log(f"OBS ders değerlendirme anketine yönlendirdi ({e}); notlar okunamıyor.")
             handle_survey_required()
+            return 0
+        except ContactUpdateRequired:
+            log("OBS iletişim bilgisi güncelleme ekranı gösteriyor; geçilemedi.")
+            handle_contact_required()
             return 0
         except Exception as e:
             try:
