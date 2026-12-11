@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'discover = site yapısını keşfet, run = notları kontrol et, test = örnek Telegram mesajı'
+        description: 'discover = site yapısını keşfet, run = notları kontrol et, test = örnek Telegram mesajı, net = OBS bağlantı teşhisi'
         type: choice
-        options: [discover, run, test]
+        options: [discover, run, test, net]
         default: run
 
 concurrency:
@@ -22,7 +22,22 @@ env:
   MODE: ${{ github.event.inputs.mode || 'run' }}
 
 jobs:
+  net:
+    if: github.event.inputs.mode == 'net'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Bağlantı teşhisi (net modu)
+        run: |
+          echo "Runner IP ülkesi: $(curl -s --max-time 10 https://ipinfo.io/country || echo ?)"
+          getent hosts obs.yildiz.edu.tr || echo "DNS çözülemedi"
+          for u in https://obs.yildiz.edu.tr/oibs/std/ https://www.yildiz.edu.tr/ https://www.google.com/; do
+            curl -s -o /dev/null --max-time 30 -w "$u -> HTTP %{http_code}, bağlanma %{time_connect}s, toplam %{time_total}s\n" "$u" || echo "$u -> BAĞLANILAMADI (curl çıkış $?)"
+          done
+          exit 0
+
   check:
+    if: github.event.inputs.mode != 'net'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
