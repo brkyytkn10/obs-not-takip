@@ -121,7 +121,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Hata ekran görüntüsünü yükle
-        if: failure() && env.MODE == 'run' && github.event.repository.private
+        if: always() && env.MODE == 'run' && github.event.repository.private && hashFiles('out/error/**') != ''
         uses: actions/upload-artifact@v4
         with:
           name: run-error

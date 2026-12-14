@@ -947,7 +947,12 @@ def main():
         mode_discover()
         return 0
     if mode == "run":
-        return mode_run()
+        # Arızalar Telegram'dan (3 başarısızlıkta bir kez) bildiriliyor. Çalıştırmayı "failed"
+        # göstermek GitHub'ın her 10 dakikada bir e-posta atmasına yol açtığı için başarılı
+        # bitiriyoruz; durum Actions'ta uyarı (sarı not) olarak görünür.
+        if mode_run():
+            print("::warning::Kontrol başarısız oldu (ayrıntı yukarıdaki log'da); Telegram'dan bildiriliyor.")
+        return 0
     if mode == "test":
         return mode_test()
     log(f"Bilinmeyen mod: {mode}")
