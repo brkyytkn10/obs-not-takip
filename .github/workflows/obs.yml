@@ -8,7 +8,7 @@ on:
       mode:
         description: 'discover = site yapısını keşfet, run = notları kontrol et, test = örnek Telegram mesajı, net = OBS bağlantı teşhisi'
         type: choice
-        options: [discover, run, test, net, pages]
+        options: [discover, run, test, net, pages, captchas]
         default: run
 
 concurrency:

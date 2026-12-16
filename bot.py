@@ -1031,6 +1031,49 @@ def mode_pages():
             browser.close()
 
 
+def mode_captchas(n=int(os.environ.get("CAPTCHA_SAMPLES", "25"))):
+    """Captcha örnekleri toplar (mobil uygulamanın çözücüsünü ayarlamak için).
+    Her örnekte: captcha resmi (base64), botun cevabı ve o cevapla girişin tutup tutmadığı.
+    Captcha resimleri kişisel bilgi içermez; şifre/kullanıcı adı log'a yazılmaz."""
+    import base64
+    from playwright.sync_api import sync_playwright
+    user, pw_ = os.environ["OBS_USER"], os.environ["OBS_PASS"]
+    work = OUT_DIR / "tmp"
+    work.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            for i in range(n):
+                ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="tr-TR")
+                page = ctx.new_page()
+                try:
+                    page.goto(LOGIN_URL, timeout=NAV_TIMEOUT)
+                    settle(page)
+                    u_el, p_el, c_el = find_login_fields(page)
+                    img = find_captcha_img(page)
+                    png = work / f"s{i}.png"
+                    img.screenshot(path=str(png))
+                    # Ham resim (ekran görüntüsü değil): uygulama canvas ile bunu görür.
+                    raw = page.evaluate("""() => { const i = document.getElementById('imgCaptchaImg');
+                        const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+                        c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL('image/png'); }""")
+                    desc, total = solve_captcha(png, work)
+                    ok = None
+                    if total is not None:
+                        fill_field(u_el, user); fill_field(p_el, pw_); fill_field(c_el, str(total))
+                        _loc(page, "submit", "button[type=submit], input[type=submit]").click()
+                        settle(page)
+                        ok = is_logged_in(page)
+                    log(f"CAPTCHA {i} total={total} ok={ok} votes=[{desc}] {raw}")
+                except Exception as e:
+                    log(f"CAPTCHA {i} hata: {type(e).__name__}: {str(e).splitlines()[0][:120]}")
+                finally:
+                    ctx.close()
+        finally:
+            browser.close()
+    return 0
+
+
 def mode_test():
     """Örnek notlarla mesaj biçimini Telegram'a gönderir; OBS'ye girmez, durumu değiştirmez."""
     old = {"Matematik 1": {"Vize 1": "70"}, "Medical Informatics": {}}
@@ -1053,6 +1096,8 @@ def main():
         if mode_run():
             print("::warning::Kontrol başarısız oldu (ayrıntı yukarıdaki log'da); Telegram'dan bildiriliyor.")
         return 0
+    if mode == "captchas":
+        return mode_captchas()
     if mode == "pages":
         return mode_pages()
     if mode == "test":
