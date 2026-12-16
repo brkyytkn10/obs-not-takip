@@ -1114,6 +1114,57 @@ def mode_jscaptcha(n=int(os.environ.get("CAPTCHA_SAMPLES", "30"))):
     log(f"JSCAPTCHA SONUÇ: doğru={stats[True]} yanlış={stats[False]} okunamadı={stats[None]} hata={stats['hata']} / {n}")
     return 0
 
+MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 "
+             "(KHTML, like Gecko) Mobile/15E148")  # iOS WKWebView'in (react-native-webview) gönderdiği UA
+MOBILE_DIAG_JS = """() => {
+  // Yalnızca yapı: yol, başlık, iframe'ler, element id'leri, menü sayısı. Ad/numara gibi metinler okunmaz.
+  const ids = [...document.querySelectorAll('[id]')].map(e => e.id).filter(i => i && !/\\d{5,}/.test(i));
+  return {
+    path: location.pathname + location.search.replace(/=[^&]*/g, '=…'),
+    iframes: [...document.querySelectorAll('iframe')].map(f => (f.id || f.name || '?') + ':' + (f.getAttribute('src') || '').split('?')[0]),
+    hasIFRAME1: !!document.getElementById('IFRAME1'),
+    navLinks: document.querySelectorAll('a.nav-link').length,
+    menuClose: document.querySelectorAll('[onclick*="menu_close"]').length,
+    ids: [...new Set(ids)].slice(0, 60),
+  };
+}"""
+
+
+def mode_mobile():
+    """Telefondaki uygulamanın gördüğü OBS'yi (iPhone tarayıcı kimliğiyle) giriş sonrası inceler."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            for name, kw in (("iphone", dict(user_agent=MOBILE_UA, viewport={"width": 390, "height": 760},
+                                             is_mobile=True, has_touch=True, device_scale_factor=3)),
+                             ("iphone-genis", dict(user_agent=MOBILE_UA, viewport={"width": 1366, "height": 900}))):
+                ctx = browser.new_context(locale="tr-TR", **kw)
+                ctx.set_default_timeout(20_000)
+                page = ctx.new_page()
+                try:
+                    if not login(page):
+                        log(f"MOBIL [{name}] giriş yapılamadı.")
+                        continue
+                    for t in (0, 5):
+                        page.wait_for_timeout(t * 1000)
+                        for f in page.frames:
+                            try:
+                                d = f.evaluate(MOBILE_DIAG_JS)
+                                log(f"MOBIL [{name}] +{t}s çerçeve={f.name or '(ana)'} " + json.dumps(d, ensure_ascii=False))
+                            except Exception as e:
+                                log(f"MOBIL [{name}] okunamadı: {type(e).__name__}")
+                    try:
+                        menu = page.evaluate(MENU_JS)
+                        log(f"MOBIL [{name}] menü: {len(menu)} öğe, örnek: {[m['label'] for m in menu[:12]]}")
+                    except Exception as e:
+                        log(f"MOBIL [{name}] menü okunamadı: {type(e).__name__}")
+                finally:
+                    ctx.close()
+        finally:
+            browser.close()
+    return 0
+
 
 def mode_test():
     """Örnek notlarla mesaj biçimini Telegram'a gönderir; OBS'ye girmez, durumu değiştirmez."""
@@ -1137,6 +1188,8 @@ def main():
         if mode_run():
             print("::warning::Kontrol başarısız oldu (ayrıntı yukarıdaki log'da); Telegram'dan bildiriliyor.")
         return 0
+    if mode == "mobile":
+        return mode_mobile()
     if mode == "jscaptcha":
         return mode_jscaptcha()
     if mode == "captchas":
