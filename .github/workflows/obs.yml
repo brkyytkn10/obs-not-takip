@@ -40,7 +40,7 @@ jobs:
           echo "Runner IP ülkesi: $(curl -s --max-time 10 https://ipinfo.io/country || echo ?)"
           getent hosts obs.yildiz.edu.tr || echo "DNS çözülemedi"
           for u in https://obs.yildiz.edu.tr/oibs/std/ https://www.yildiz.edu.tr/ https://www.google.com/; do
-            curl -s -o /dev/null --max-time 30 -w "$u -> HTTP %{http_code}, bağlanma %{time_connect}s, toplam %{time_total}s\n" "$u" || echo "$u -> BAĞLANILAMADI (curl çıkış $?)"
+            curl -sS -o /dev/null --max-time 30 -w "$u -> HTTP %{http_code}, bağlanma %{time_connect}s, toplam %{time_total}s\n" "$u" || echo "$u -> BAĞLANILAMADI (curl çıkış $?)"
           done
           exit 0
 

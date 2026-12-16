@@ -18,14 +18,15 @@ sudo apt-get install -y -qq --no-install-recommends wireguard-tools >/dev/null 2
 # DNS satırı resolvconf ister ve tüm DNS'i değiştirir; gerekmiyor. AllowedIPs yalnızca OBS.
 umask 077
 printf '%s\n' "$WG_CONFIG" | tr -d '\r' \
-  | sed -E '/^[[:space:]]*DNS[[:space:]]*=/Id; s|^[[:space:]]*AllowedIPs[[:space:]]*=.*|AllowedIPs = '"$allowed"'|I' \
+  | sed -E '/^[[:space:]]*(DNS|MTU)[[:space:]]*=/Id; s|^[[:space:]]*\[Interface\][[:space:]]*$|[Interface]\nMTU = '"${WG_MTU:-1280}"'|I; s|^[[:space:]]*AllowedIPs[[:space:]]*=.*|AllowedIPs = '"$allowed"'|I' \
   | sudo tee /etc/wireguard/wg0.conf >/dev/null
 grep -qi '^AllowedIPs' <(sudo cat /etc/wireguard/wg0.conf) || { echo "Config'te [Peer]/AllowedIPs yok; geçersiz WG_CONFIG"; exit 1; }
 
 if ! sudo wg-quick up wg0 >/dev/null 2>&1; then
   echo "VPN başlatılamadı (WG_CONFIG geçerli bir WireGuard config mi?)"; exit 1
 fi
-code=$(curl -s -o /dev/null --max-time 25 -w '%{http_code}' "https://$OBS_HOST/oibs/std/" || true)
+code=$(curl -sS -o /dev/null --max-time 25 -w '%{http_code}' "https://$OBS_HOST/oibs/std/" 2>"$RUNNER_TEMP/vpn_curl.err" || true)
+[ -s "$RUNNER_TEMP/vpn_curl.err" ] && echo "curl: $(head -c 300 "$RUNNER_TEMP/vpn_curl.err")"
 if [ "${code:-000}" = "000" ]; then
   echo "VPN açık ama OBS'ye hâlâ ulaşılamıyor (VPN sunucusu Türkiye'de mi?)."
 else
