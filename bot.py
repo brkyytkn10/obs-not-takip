@@ -1202,6 +1202,11 @@ def mode_mobile():
                         log(f"MOBIL [{label}] tablo {i} id={t['id']!r} cls={t['cls']!r} nested={t['nested']} satır={len(rows)} "
                             f"baş={[safe(c) for c in rows[0]] if rows else []} "
                             f"örnek={[[kind(c) for c in r] for r in rows[1:4]]}")
+                        # Hücre içi düzen: harfler A/a, rakamlar 9 (içerik değil yalnızca kalıp)
+                        cells = [c for r in rows for c in r if c and not re.fullmatch(r"[\d.,:\- ]+", c)][:4]
+                        for c in cells:
+                            masked = re.sub(r"[A-ZÇĞİÖŞÜ]", "A", re.sub(r"[a-zçğıöşü]", "a", re.sub(r"\d", "9", c)))
+                            log(f"MOBIL [{label}] tablo {i} hücre kalıbı: {masked[:160]!r}")
         finally:
             browser.close()
     return 0
