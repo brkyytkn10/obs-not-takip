@@ -1153,41 +1153,59 @@ def js_login(page, tries=10):
 
 
 def mode_mobile():
-    """Telefondaki uygulamanın gördüğü OBS'yi (iPhone tarayıcı kimliğiyle) giriş sonrası inceler."""
+    """Uygulamanın sayfa getirme kodunu (fetchPageJs) gerçek OBS'de, iPhone ekranıyla dener.
+    Log'a yalnızca yapı yazılır (yol, tablo/satır sayıları); not veya kişisel bilgi yazılmaz."""
     from playwright.sync_api import sync_playwright
+    fetch_js = (Path(__file__).parent / "scripts" / "fetchpage_test.js").read_text(encoding="utf-8")
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
-            for name, kw in (("iphone", dict(user_agent=MOBILE_UA, viewport={"width": 390, "height": 760},
-                                             is_mobile=True, has_touch=True, device_scale_factor=3)),
-                             ("iphone-genis", dict(user_agent=MOBILE_UA, viewport={"width": 1366, "height": 900}))):
-                ctx = browser.new_context(locale="tr-TR", **kw)
-                ctx.set_default_timeout(20_000)
-                page = ctx.new_page()
-                try:
-                    if not js_login(page):
-                        log(f"MOBIL [{name}] giriş yapılamadı.")
-                        continue
-                    log(f"MOBIL [{name}] giriş sonrası adres: {page.url.split('?')[0]}")
-                    for t in (0, 5):
-                        page.wait_for_timeout(t * 1000)
-                        for f in page.frames:
-                            try:
-                                d = f.evaluate(MOBILE_DIAG_JS)
-                                log(f"MOBIL [{name}] +{t}s çerçeve={f.name or '(ana)'} " + json.dumps(d, ensure_ascii=False))
-                            except Exception as e:
-                                log(f"MOBIL [{name}] okunamadı: {type(e).__name__}")
-                    try:
-                        menu = page.evaluate(MENU_JS)
-                        log(f"MOBIL [{name}] menü: {len(menu)} öğe, örnek: {[m['label'] for m in menu[:12]]}")
-                    except Exception as e:
-                        log(f"MOBIL [{name}] menü okunamadı: {type(e).__name__}")
-                finally:
-                    ctx.close()
+            ctx = browser.new_context(locale="tr-TR", user_agent=MOBILE_UA, viewport={"width": 390, "height": 760},
+                                      is_mobile=True, has_touch=True, device_scale_factor=3)
+            ctx.set_default_timeout(20_000)
+            page = ctx.new_page()
+            if not js_login(page):
+                log("MOBIL giriş yapılamadı.")
+                return 0
+            page.wait_for_timeout(3000)
+            # 1) fetch ile doğrudan sayfa isteği
+            r = page.evaluate("""async () => {
+              let href = null;
+              for (const a of document.querySelectorAll('a.nav-link')) {
+                const p = a.querySelector('p');
+                if (p && p.textContent.trim() === 'Not Listesi') {
+                  const m = (a.getAttribute('onclick') || '').match(/'(\\/oibs\\/[^']+)'/); if (m) href = m[1];
+                }
+              }
+              if (!href) return {href: null};
+              const res = await fetch(href, {credentials: 'include'});
+              const t = await res.text();
+              return {status: res.status, redirected: res.redirected, url: new URL(res.url).pathname, len: t.length,
+                      tables: (t.match(/<table/gi) || []).length, cmb: t.includes('cmbDonemler'),
+                      jsRedirect: /location\\.(href|replace)|window\\.location/.test(t), form: t.includes('__VIEWSTATE')};
+            }""")
+            log("MOBIL fetch testi: " + json.dumps(r))
+            # 2) Uygulamanın iframe yöntemi
+            page.evaluate("() => { window.__msgs = []; window.ReactNativeWebView = {postMessage: m => window.__msgs.push(JSON.parse(m))}; }")
+            page.evaluate(fetch_js)
+            t0 = time.time()
+            while time.time() - t0 < 60:
+                page.wait_for_timeout(2000)
+                st = page.evaluate("""() => { const f = document.getElementById('IFRAME1'); let path = '?', rs = '?';
+                  try { path = f.contentWindow.location.pathname; rs = f.contentWindow.document.readyState; } catch (e) { path = 'HATA ' + e.name; }
+                  return {n: window.__msgs.length, path, rs, src: (f.getAttribute('src') || '').split('?')[0]}; }""")
+                log(f"MOBIL iframe +{int(time.time() - t0)}s {json.dumps(st)}")
+                if st["n"]:
+                    break
+            msgs = page.evaluate("() => window.__msgs")
+            for m in msgs:
+                d = m.get("data") or {}
+                log("MOBIL sonuç: " + json.dumps({"type": m.get("type"), "code": m.get("code"), "message": str(m.get("message", ""))[:80],
+                                                  "path": d.get("path"), "tables": [len(t["rows"]) for t in d.get("tables", [])],
+                                                  "selects": [[x["id"], len(x["options"])] for x in d.get("selects", [])]}))
         finally:
             browser.close()
     return 0
-
 
 def mode_test():
     """Örnek notlarla mesaj biçimini Telegram'a gönderir; OBS'ye girmez, durumu değiştirmez."""
