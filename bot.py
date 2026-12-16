@@ -931,6 +931,102 @@ def mode_run():
     return 0
 
 
+# --------------------------------------------------------------------------
+# pages modu: uygulama geliştirmek için OBS sayfalarının YAPISINI log'a yazar.
+# Hücre değerleri yazılmaz, yalnızca tipleri (sayı/harf/metin/boş). Repo public.
+# --------------------------------------------------------------------------
+MENU_JS = r"""() => [...document.querySelectorAll('a.nav-link')].map(a => {
+  const p = a.querySelector('p');
+  const m = (a.getAttribute('onclick') || '').match(/'(\/oibs\/[^'?]+)/);
+  return p && m ? {label: p.textContent.trim(), path: m[1]} : null;
+}).filter(Boolean)"""
+
+MENU_HREF_JS = r"""(label) => {
+  for (const a of document.querySelectorAll('a.nav-link')) {
+    const p = a.querySelector('p');
+    if (p && p.textContent.trim() === label) {
+      const m = (a.getAttribute('onclick') || '').match(/'(\/oibs\/[^']+)'/);
+      if (m) return m[1];
+    }
+  }
+  return null;
+}"""
+
+STRUCT_JS = r"""() => {
+  const kind = t => {
+    t = (t || '').replace(/\s+/g, ' ').trim();
+    if (!t) return 'boş';
+    if (/^[\d.,\/:\- ]+$/.test(t)) return 'sayı';
+    if (/^(AA|BA|BB|CB|CC|DC|DD|FD|FF|[A-F][A-F+\-]?|G|K|M|Y|YT|YZ|EK|DZ|MU|NA)$/.test(t)) return 'harf';
+    return 'metin' + Math.min(t.length, 99);
+  };
+  const vis = e => e.offsetParent !== null;
+  const tables = [...document.querySelectorAll('table')].filter(vis).map(t => {
+    const rows = [...t.rows];
+    const hdr = rows.find(r => r.querySelector('th')) || rows[0];
+    const head = hdr ? [...hdr.cells].map(c => c.innerText.replace(/\s+/g, ' ').trim().slice(0, 30)) : [];
+    const shapes = {};
+    rows.filter(r => r !== hdr).forEach(r => {
+      const k = [...r.cells].map(c => kind(c.innerText)).join('|');
+      shapes[k] = (shapes[k] || 0) + 1;
+    });
+    return {id: t.id || '', cls: (t.className || '').slice(0, 40), rows: rows.length, head,
+            shapes: Object.entries(shapes).sort((a, b) => b[1] - a[1]).slice(0, 4)};
+  }).filter(t => t.rows > 1);
+  const selects = [...document.querySelectorAll('select')].filter(vis).map(e => ({
+    id: e.id, n: e.options.length,
+    options: [...e.options].slice(0, 12).map(o => o.text.trim().slice(0, 40) + (o.selected ? ' *' : ''))}));
+  const buttons = [...document.querySelectorAll('button,input[type=submit],input[type=button],a.btn')]
+    .filter(vis).map(e => (e.innerText || e.value || '').trim().slice(0, 30)).filter(Boolean).slice(0, 20);
+  const heads = [...document.querySelectorAll('h1,h2,h3,h4,h5,legend,.card-title,.panel-title')]
+    .filter(vis).map(e => e.innerText.trim().slice(0, 60)).filter(Boolean).slice(0, 10);
+  const iframes = [...document.querySelectorAll('iframe')].map(f => f.id || f.name);
+  return {path: location.pathname, title: document.title.slice(0, 60), heads, selects, buttons, iframes, tables};
+}"""
+
+PAGES_WANTED = r"transkript|ders program|devams|not listesi|sınav program|sınav takvim|ağırlıklı|ortalama|mezuniyet|kayıtlı ders|ders kayıt|akademik takvim"
+
+
+def mode_pages():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser, page = launch(p)
+        try:
+            if not login(page):
+                log("Giriş yapılamadı.")
+                return 1
+            menu = page.evaluate(MENU_JS)
+            log("MENU " + json.dumps(menu, ensure_ascii=False))
+            labels = [m["label"] for m in menu if re.search(PAGES_WANTED, m["label"], re.I)]
+            log(f"İncelenecek sayfalar: {labels}")
+            for label in labels:
+                try:
+                    href = page.evaluate(MENU_HREF_JS, label)
+                    page.evaluate("u => { document.getElementById('IFRAME1').src = u; }", href)
+                    deadline = time.time() + 30
+                    fr = None
+                    while time.time() < deadline:
+                        fr = notes_frame(page)
+                        if fr and "start.aspx" not in fr.url and fr.url != "about:blank":
+                            break
+                        page.wait_for_timeout(500)
+                    try:
+                        fr.wait_for_load_state("networkidle", timeout=15_000)
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(1500)
+                    for f in [fr] + [c for c in fr.child_frames if c.url not in ("", "about:blank")]:
+                        st = f.evaluate(STRUCT_JS)
+                        log(f"PAGE [{label}] " + json.dumps(st, ensure_ascii=False))
+                    page.evaluate("() => { document.getElementById('IFRAME1').src = 'about:blank'; }")
+                    page.wait_for_timeout(500)
+                except Exception as e:
+                    log(f"PAGE [{label}] hata: {type(e).__name__}: {str(e).splitlines()[0][:150]}")
+            return 0
+        finally:
+            browser.close()
+
+
 def mode_test():
     """Örnek notlarla mesaj biçimini Telegram'a gönderir; OBS'ye girmez, durumu değiştirmez."""
     old = {"Matematik 1": {"Vize 1": "70"}, "Medical Informatics": {}}
@@ -953,6 +1049,8 @@ def main():
         if mode_run():
             print("::warning::Kontrol başarısız oldu (ayrıntı yukarıdaki log'da); Telegram'dan bildiriliyor.")
         return 0
+    if mode == "pages":
+        return mode_pages()
     if mode == "test":
         return mode_test()
     log(f"Bilinmeyen mod: {mode}")
