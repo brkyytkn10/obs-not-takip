@@ -1185,24 +1185,29 @@ def mode_mobile():
                       jsRedirect: /location\\.(href|replace)|window\\.location/.test(t), form: t.includes('__VIEWSTATE')};
             }""")
             log("MOBIL fetch testi: " + json.dumps(r))
-            # 2) Uygulamanın iframe yöntemi
-            page.evaluate("() => { window.__msgs = []; window.ReactNativeWebView = {postMessage: m => window.__msgs.push(JSON.parse(m))}; }")
-            page.evaluate(fetch_js)
-            t0 = time.time()
-            while time.time() - t0 < 60:
-                page.wait_for_timeout(2000)
-                st = page.evaluate("""() => { const f = document.getElementById('IFRAME1'); let path = '?', rs = '?';
-                  try { path = f.contentWindow.location.pathname; rs = f.contentWindow.document.readyState; } catch (e) { path = 'HATA ' + e.name; }
-                  return {n: window.__msgs.length, path, rs, src: (f.getAttribute('src') || '').split('?')[0]}; }""")
-                log(f"MOBIL iframe +{int(time.time() - t0)}s {json.dumps(st)}")
-                if st["n"]:
-                    break
-            msgs = page.evaluate("() => window.__msgs")
-            for m in msgs:
-                d = m.get("data") or {}
-                log("MOBIL sonuç: " + json.dumps({"type": m.get("type"), "code": m.get("code"), "message": str(m.get("message", ""))[:80],
-                                                  "path": d.get("path"), "tables": [len(t["rows"]) for t in d.get("tables", [])],
-                                                  "selects": [[x["id"], len(x["options"])] for x in d.get("selects", [])]}))
+            # 2) Uygulamanın yöntemi: önce varsayılan dönem, sonra bir önceki dönem (postback)
+            page.evaluate("() => { window.ReactNativeWebView = {postMessage: m => window.__msgs.push(JSON.parse(m))}; }")
+            term = ""
+            for step in range(2):
+                page.evaluate("() => { window.__msgs = []; }")
+                t0 = time.time()
+                page.evaluate(fetch_js.replace("__TERM__", term))
+                while time.time() - t0 < 60 and not page.evaluate("() => window.__msgs.length"):
+                    page.wait_for_timeout(500)
+                msgs = page.evaluate("() => window.__msgs")
+                for m in msgs:
+                    d = m.get("data") or {}
+                    sels = d.get("selects", [])
+                    log(f"MOBIL sonuç (dönem={'varsayılan' if not term else term}, {time.time() - t0:.1f}s): " + json.dumps({
+                        "type": m.get("type"), "code": m.get("code"), "message": str(m.get("message", ""))[:80],
+                        "path": d.get("path"), "tables": [len(t["rows"]) for t in d.get("tables", [])],
+                        "cells": sum(len(r) for t in d.get("tables", []) for r in t["rows"]),
+                        "selects": [[x["id"], len(x["options"]), x["value"]] for x in sels]}))
+                    opts = next((x["options"] for x in sels if x["id"] == "cmbDonemler"), [])
+                    if not term and len(opts) > 1:
+                        term = next((o["value"] for o in opts if not o["selected"]), "")
+                if not msgs:
+                    log("MOBIL sonuç gelmedi (60 sn)")
         finally:
             browser.close()
     return 0
