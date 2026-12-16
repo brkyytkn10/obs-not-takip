@@ -1130,6 +1130,28 @@ MOBILE_DIAG_JS = """() => {
 }"""
 
 
+def js_login(page, tries=10):
+    """Mobil uygulamanın JS captcha çözücüsüyle giriş (uygulamanın yaptığının aynısı)."""
+    js = (Path(__file__).parent / "scripts" / "captcha_solver.js").read_text(encoding="utf-8")
+    user, pw_ = os.environ["OBS_USER"], os.environ["OBS_PASS"]
+    for i in range(tries):
+        page.goto(LOGIN_URL, timeout=NAV_TIMEOUT)
+        settle(page)
+        page.evaluate(js)
+        r = page.evaluate("() => window.__obsSolveCaptcha(document.getElementById('imgCaptchaImg'))")
+        if r["answer"] is None or r["conf"] < 0.35:
+            continue
+        u_el, p_el, c_el = find_login_fields(page)
+        fill_field(u_el, user); fill_field(p_el, pw_); fill_field(c_el, str(r["answer"]))
+        _loc(page, "submit", "button[type=submit], input[type=submit]").click()
+        settle(page)
+        if is_logged_in(page):
+            log(f"JS çözücüyle giriş başarılı (deneme {i + 1}).")
+            return True
+        log(f"JS deneme {i + 1}: {login_error_text(page)!r}")
+    return False
+
+
 def mode_mobile():
     """Telefondaki uygulamanın gördüğü OBS'yi (iPhone tarayıcı kimliğiyle) giriş sonrası inceler."""
     from playwright.sync_api import sync_playwright
@@ -1143,9 +1165,10 @@ def mode_mobile():
                 ctx.set_default_timeout(20_000)
                 page = ctx.new_page()
                 try:
-                    if not login(page):
+                    if not js_login(page):
                         log(f"MOBIL [{name}] giriş yapılamadı.")
                         continue
+                    log(f"MOBIL [{name}] giriş sonrası adres: {page.url.split('?')[0]}")
                     for t in (0, 5):
                         page.wait_for_timeout(t * 1000)
                         for f in page.frames:
