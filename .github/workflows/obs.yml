@@ -27,6 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+
+      - name: VPN (WG_CONFIG varsa)
+        env:
+          WG_CONFIG: ${{ secrets.WG_CONFIG }}
+        continue-on-error: true
+        run: scripts/vpn.sh
+
       - name: Bağlantı teşhisi (net modu)
         run: |
           echo "Runner IP ülkesi: $(curl -s --max-time 10 https://ipinfo.io/country || echo ?)"
@@ -51,6 +59,15 @@ jobs:
 
       - name: Python bağımlılıkları
         run: pip install -r requirements.txt
+
+      # OBS yurt dışı IP'leri engellediğinde: WG_CONFIG secret'ı varsa OBS trafiği
+      # Türkiye'deki bir WireGuard VPN sunucusundan geçer (ayrıntı README'de).
+      - name: VPN (WG_CONFIG varsa)
+        if: env.MODE != 'test'
+        env:
+          WG_CONFIG: ${{ secrets.WG_CONFIG }}
+        continue-on-error: true
+        run: scripts/vpn.sh
 
       # apt-get update yavaş olabildiği için önce doğrudan kurmayı dene.
       - name: Tesseract

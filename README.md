@@ -91,6 +91,24 @@ Bitti. Repo'nun **Actions** sekmesinde 10 (ya da 30) dakikada bir yeni çalışt
 - **OBS şifreni değiştirirsen** `OBS_PASS` secret'ını güncelle.
 - Captcha bazen okunamaz; bot her çalıştırmada 8 kez dener. Arada bir başarısız çalıştırma normaldir.
 
+## OBS yurt dışını engellerse (VPN)
+
+OBS zaman zaman Türkiye dışından gelen bağlantıları engelliyor. GitHub'ın sunucuları yurt dışında
+olduğu için bot o zaman "OBS sitesine ulaşılamıyor" der. Çözüm: **Türkiye sunucusu olan bir
+WireGuard VPN**'in config dosyasını secret olarak eklemek.
+
+1. Türkiye sunucusu olan bir VPN'den (ör. Surfshark, NordVPN, Proton VPN Plus, Windscribe)
+   **WireGuard** config dosyası (`.conf`) indir; sunucu olarak **Türkiye**'yi seç.
+2. Dosyanın tüm içeriğini (`[Interface]` ile başlayan metin) kopyala ve
+   **Settings → Secrets and variables → Actions → New repository secret** ile
+   `WG_CONFIG` adıyla ekle.
+3. Actions'ta **Run workflow → mode: `net`** çalıştır. Log'da
+   "VPN açık; OBS'ye VPN üzerinden ulaşıldı" görmelisin.
+
+Bot yalnızca OBS trafiğini VPN'den geçirir; Telegram ve GitHub doğrudan gider. Bağlantı HTTPS
+olduğu için şifren VPN sağlayıcısı tarafından görülemez. Config dosyası bir özel anahtar içerir;
+sadece secret olarak ekle, başka yere yapıştırma.
+
 ## Ders değerlendirme anketi
 
 Sınav dönemlerinde OBS, notları göstermeden önce ders değerlendirme anketlerinin doldurulmasını ister.
@@ -108,4 +126,5 @@ hiçbir şey göndermez ve yine sana mesaj atar.
 |---|---|
 | `run` | Giriş yapar, notları kontrol eder, değişiklik varsa mesaj atar (cron-job.org bunu çalıştırır). |
 | `test` | OBS'ye girmeden örnek bir mesaj gönderir; Telegram ayarlarını denemek için. |
+| `net` | OBS'ye bağlantıyı (VPN dahil) test eder; giriş yapmaz. |
 | `discover` | Geliştirme amaçlı: sayfaların HTML/ekran görüntülerini kaydeder. Yalnızca private repo'da artifact yükler. |
