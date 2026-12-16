@@ -963,8 +963,12 @@ STRUCT_JS = r"""() => {
   const vis = e => e.offsetParent !== null;
   const tables = [...document.querySelectorAll('table')].filter(vis).map(t => {
     const rows = [...t.rows];
-    const hdr = rows.find(r => r.querySelector('th')) || rows[0];
-    const head = hdr ? [...hdr.cells].map(c => c.innerText.replace(/\s+/g, ' ').trim().slice(0, 30)) : [];
+    // Başlık yalnızca <th> hücrelerinden; içinde rakam ya da * olanlar kişisel olabilir, gizlenir.
+    const hdr = rows.find(r => r.cells.length && [...r.cells].every(c => c.tagName === 'TH'));
+    const head = hdr ? [...hdr.cells].map(c => {
+      const t = c.innerText.replace(/\s+/g, ' ').trim();
+      return /[\d*@]/.test(t) || t.length > 30 ? '[gizli]' : t;
+    }) : [];
     const shapes = {};
     rows.filter(r => r !== hdr).forEach(r => {
       const k = [...r.cells].map(c => kind(c.innerText)).join('|');
