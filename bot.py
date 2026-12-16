@@ -1168,46 +1168,40 @@ def mode_mobile():
                 log("MOBIL giriş yapılamadı.")
                 return 0
             page.wait_for_timeout(3000)
-            # 1) fetch ile doğrudan sayfa isteği
-            r = page.evaluate("""async () => {
-              let href = null;
-              for (const a of document.querySelectorAll('a.nav-link')) {
-                const p = a.querySelector('p');
-                if (p && p.textContent.trim() === 'Not Listesi') {
-                  const m = (a.getAttribute('onclick') || '').match(/'(\\/oibs\\/[^']+)'/); if (m) href = m[1];
-                }
-              }
-              if (!href) return {href: null};
-              const res = await fetch(href, {credentials: 'include'});
-              const t = await res.text();
-              return {status: res.status, redirected: res.redirected, url: new URL(res.url).pathname, len: t.length,
-                      tables: (t.match(/<table/gi) || []).length, cmb: t.includes('cmbDonemler'),
-                      jsRedirect: /location\\.(href|replace)|window\\.location/.test(t), form: t.includes('__VIEWSTATE')};
-            }""")
-            log("MOBIL fetch testi: " + json.dumps(r))
-            # 2) Uygulamanın yöntemi: önce varsayılan dönem, sonra bir önceki dönem (postback)
             page.evaluate("() => { window.ReactNativeWebView = {postMessage: m => window.__msgs.push(JSON.parse(m))}; }")
-            term = ""
-            for step in range(2):
+            labels = [x.strip() for x in os.environ.get("MOBILE_PAGES", "Ders Programı,Sınav Takvimi").split(",") if x.strip()]
+
+            def kind(v):
+                v = (v or "").strip()
+                if not v:
+                    return "boş"
+                if re.fullmatch(r"[\d.,:\- ]+", v):
+                    return "sayı"
+                return f"metin{len(v)}" + ("+satır" if "\n" in v else "")
+
+            def safe(v):
+                v = (v or "").strip()
+                return v if v and len(v) <= 25 and not re.search(r"[\d@*]", v) else kind(v)
+
+            for label in labels:
                 page.evaluate("() => { window.__msgs = []; }")
                 t0 = time.time()
-                page.evaluate(fetch_js.replace("__TERM__", term))
+                page.evaluate(fetch_js.replace("__LABEL__", label).replace("__TERM__", ""))
                 while time.time() - t0 < 60 and not page.evaluate("() => window.__msgs.length"):
                     page.wait_for_timeout(500)
                 msgs = page.evaluate("() => window.__msgs")
+                if not msgs:
+                    log(f"MOBIL [{label}] sonuç gelmedi")
                 for m in msgs:
                     d = m.get("data") or {}
-                    sels = d.get("selects", [])
-                    log(f"MOBIL sonuç (dönem={'varsayılan' if not term else term}, {time.time() - t0:.1f}s): " + json.dumps({
-                        "type": m.get("type"), "code": m.get("code"), "message": str(m.get("message", ""))[:80],
-                        "path": d.get("path"), "tables": [len(t["rows"]) for t in d.get("tables", [])],
-                        "cells": sum(len(r) for t in d.get("tables", []) for r in t["rows"]),
-                        "selects": [[x["id"], len(x["options"]), x["value"]] for x in sels]}))
-                    opts = next((x["options"] for x in sels if x["id"] == "cmbDonemler"), [])
-                    if not term and len(opts) > 1:
-                        term = next((o["value"] for o in opts if not o["selected"]), "")
-                if not msgs:
-                    log("MOBIL sonuç gelmedi (60 sn)")
+                    log(f"MOBIL [{label}] {time.time() - t0:.1f}s " + json.dumps({
+                        "type": m.get("type"), "code": m.get("code"), "path": d.get("path"),
+                        "selects": [[x["id"], len(x["options"]), x["value"]] for x in d.get("selects", [])]}, ensure_ascii=False))
+                    for i, t in enumerate(d.get("tables", [])):
+                        rows = t["rows"]
+                        log(f"MOBIL [{label}] tablo {i} id={t['id']!r} cls={t['cls']!r} nested={t['nested']} satır={len(rows)} "
+                            f"baş={[safe(c) for c in rows[0]] if rows else []} "
+                            f"örnek={[[kind(c) for c in r] for r in rows[1:4]]}")
         finally:
             browser.close()
     return 0

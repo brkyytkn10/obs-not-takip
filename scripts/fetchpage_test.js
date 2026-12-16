@@ -78,4 +78,4 @@ try {
     else done({type: 'error', code: 'script', message: String(e)});
   });
 } catch (e) { done({type: 'error', code: 'script', message: String(e)}); }
-})("Not Listesi", 1, "__TERM__");
+})("__LABEL__", 1, "__TERM__");
