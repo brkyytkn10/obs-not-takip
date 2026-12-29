@@ -47,7 +47,7 @@ jobs:
   check:
     if: github.event.inputs.mode != 'net'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event.inputs.mode == 'mobile' && 45 || 15 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -114,6 +114,8 @@ jobs:
           OBS_PASS: ${{ secrets.OBS_PASS }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          # mobile modu: oturum zaman aşımını ölçmek için girişten sonra beklenecek süre (sn)
+          MOBILE_WAIT: ${{ github.event.inputs.mode == 'mobile' && '1500' || '0' }}
           # Ders değerlendirme anketini otomatik doldurma: asıl repo'da açık, kopyalarda
           # (şablondan oluşturulanlar) repo değişkeni AUTO_SURVEY=1 yapılmadıkça kapalı.
           AUTO_SURVEY: ${{ vars.AUTO_SURVEY || (github.repository == 'brkyytkn10/obs-not-takip' && '1' || '0') }}

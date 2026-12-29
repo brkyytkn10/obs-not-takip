@@ -1168,6 +1168,31 @@ def mode_mobile():
                 log("MOBIL giriş yapılamadı.")
                 return 0
             page.wait_for_timeout(3000)
+            wait = int(os.environ.get("MOBILE_WAIT", "0"))
+            if wait:
+                log(f"MOBIL oturumun düşmesi için {wait} sn bekleniyor…")
+                for _ in range(wait // 60):
+                    page.wait_for_timeout(60_000)
+                r = page.evaluate("""async () => {
+                  let href = null;
+                  for (const a of document.querySelectorAll('a.nav-link')) {
+                    const p = a.querySelector('p');
+                    if (p && p.textContent.trim() === 'Not Listesi') {
+                      const m = (a.getAttribute('onclick') || '').match(/'(\\/oibs\\/[^']+)'/); if (m) href = m[1];
+                    }
+                  }
+                  const res = await fetch(href, {credentials: 'include'});
+                  const t = await res.text();
+                  const d = new DOMParser().parseFromString(t, 'text/html');
+                  const body = (d.body ? d.body.textContent : '').replace(/\\s+/g, ' ').trim().slice(0, 300);
+                  return {status: res.status, url: new URL(res.url).pathname, len: t.length,
+                          tables: d.querySelectorAll('table').length, selects: d.querySelectorAll('select').length,
+                          login: !!d.getElementById('txtParamT01'), title: d.title.slice(0, 60),
+                          body: body.replace(/[A-ZÇĞİÖŞÜ]/g, 'A').replace(/[a-zçğıöşü]/g, 'a').replace(/\\d/g, '9'),
+                          mainHasMenu: !!document.getElementById('IFRAME1')};
+                }""")
+                log("MOBIL bekleme sonrası fetch: " + json.dumps(r, ensure_ascii=False))
+                return 0
             page.evaluate("() => { window.ReactNativeWebView = {postMessage: m => window.__msgs.push(JSON.parse(m))}; }")
             labels = [x.strip() for x in os.environ.get("MOBILE_PAGES", "Ders Programı,Sınav Takvimi").split(",") if x.strip()]
 
